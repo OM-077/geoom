@@ -43,7 +43,7 @@ function CheckoutInner() {
         body: JSON.stringify({ tier: plan === 'founding' ? 'founding' : 'pro' }),
       })
 
-      const json = await res.json() as { success?: boolean; email?: string; error?: string }
+      const json = await res.json() as { success?: boolean; email?: string; businessId?: string; error?: string }
 
       if (!res.ok || json.error) {
         setErrorMsg(json.error || 'Could not set up account. Please try again.')
@@ -55,7 +55,8 @@ function CheckoutInner() {
       setStatus('redirecting')
       const tier = plan === 'founding' ? 'founding' : 'pro'
       const baseUrl = DODO_LINKS[tier]
-      const returnUrl = `${window.location.origin}/onboarding?paid=true`
+      // Pass business_id in return URL so we can activate subscription on return
+      const returnUrl = `${window.location.origin}/onboarding?paid=true&bid=${json.businessId || ''}&tier=${tier}`
       const checkoutUrl = `${baseUrl}&redirect_url=${encodeURIComponent(returnUrl)}${json.email ? `&customer[email]=${encodeURIComponent(json.email)}` : ''}`
       window.location.href = checkoutUrl
     }

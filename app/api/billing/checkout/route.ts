@@ -84,11 +84,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       businessId: business.id,
-      productId: pricing.priceId,
       email: business.email || email,
       businessName: business.business_name,
-      tier,
-      returnUrl: `${process.env.NEXT_PUBLIC_APP_URL}/onboarding?paid=true`
+      tier
     })
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error)

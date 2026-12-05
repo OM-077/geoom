@@ -61,8 +61,19 @@ export default function OnboardingFlow() {
   const color = scoreColor(score)
 // eslint-disable-next-line react-hooks/exhaustive-deps
   // If trade in URL, skip step 0
+  // If returning from Dodo payment, activate subscription
   useEffect(() => {
     if (searchParams.get('trade')) setStep(1)
+    const paid = searchParams.get('paid')
+    const bid = searchParams.get('bid')
+    const tier = searchParams.get('tier')
+    if (paid === 'true' && bid) {
+      fetch('/api/billing/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ businessId: bid, tier: tier || 'pro' })
+      }).catch(err => console.error('Activate error:', err))
+    }
       // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
