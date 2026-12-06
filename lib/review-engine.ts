@@ -2,6 +2,49 @@ import { supabaseAdmin } from './supabase'
 import { generateWithFailover, safeParseJSON } from './llm-failover'
 import { getTradeLabel } from './utils'
 
+// ---- Email sender (Resend or fallback log) ----
+async function sendReviewRequestEmail(params: {
+  toEmail: string
+  toName: string
+  subject: string
+  body: string
+  businessName: string
+}): Promise<void> {
+  const RESEND_KEY = process.env.RESEND_API_KEY
+  if (!RESEND_KEY) {
+    // No email provider — log so user knows to add RESEND_API_KEY
+    console.log(`[Review Email] Would send to ${params.toEmail}: ${params.subject}`)
+    return
+  }
+
+  const reviewLink = `https://search.google.com/local/writereview?placeid=PLACEHOLDER`
+  const bodyWithLink = params.body.replace('[REVIEW_LINK]', reviewLink)
+
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px">
+      <p style="font-size:16px;color:#111;line-height:1.6">${bodyWithLink.replace(/\n/g, '<br>')}</p>
+      <a href="${reviewLink}" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#f59e0b;color:#000;text-decoration:none;border-radius:8px;font-weight:700;font-size:15px">
+        Leave a Google Review ★
+      </a>
+      <p style="margin-top:24px;font-size:12px;color:#999">Sent by ${params.businessName} via Geoom</p>
+    </div>
+  `
+
+  await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${RESEND_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      from: `${params.businessName} <reviews@geoom.site>`,
+      to: [params.toEmail],
+      subject: params.subject,
+      html
+    })
+  })
+}
+
 // ============================================
 // REVIEW ENGINE
 // SMS generated after every completed job
@@ -145,6 +188,7 @@ Return as JSON:
     emailText: parsed.emailBody || fallback.emailBody
   }
 
+  // Save request to DB
   await supabaseAdmin.from('review_requests').insert({
     business_id: params.businessId,
     customer_name: params.customerName,
@@ -157,6 +201,21 @@ Return as JSON:
     email_text: `${result.emailSubject}\n\n${result.emailText}`,
     sent: false
   })
+
+  // Auto-send email review request if customer email provided
+  if (params.customerEmail) {
+    try {
+      await sendReviewRequestEmail({
+        toEmail: params.customerEmail,
+        toName: params.customerName,
+        subject: result.emailSubject,
+        body: result.emailText,
+        businessName: params.businessName
+      })
+    } catch (err) {
+      console.error('Review email send failed:', err)
+    }
+  }
 
   return result
 }

@@ -1,11 +1,13 @@
 // ============================================
 // NAP SCANNER
 // Checks Name, Address, Phone consistency across 8 platforms
-// Pure code — no AI needed for this
+// Auto-checks Foursquare on first scan (ChatGPT's primary source)
+// Manual toggle for Yelp, Bing, Apple, BBB, Angi, HomeAdvisor
 // Platform weights based on AI data source importance
 // ============================================
 
 import { supabaseAdmin } from './supabase'
+import { lookupBusinessOnFoursquare } from './data-sources/foursquare-lookup'
 
 export interface NAPData {
   businessName: string
@@ -193,7 +195,45 @@ export async function runNAPScan(businessId: string): Promise<NAPScanResult> {
     .limit(1)
     .maybeSingle()
 
-  const latestScan = scanData as Record<string, unknown> | null
+  let latestScan = scanData as Record<string, unknown> | null
+
+  // Auto-check Foursquare if no scan or scan is >7 days old
+  const scanAge = latestScan?.created_at
+    ? (Date.now() - new Date(latestScan.created_at as string).getTime()) / (1000 * 60 * 60 * 24)
+    : 999
+
+  if (scanAge > 7 && business.city && business.state) {
+    try {
+      const fsq = await lookupBusinessOnFoursquare({
+        businessName: business.business_name,
+        city: business.city,
+        state: business.state
+      })
+      if (fsq.found) {
+        // Upsert Foursquare data into nap_scans for this business
+        const upsertData = {
+          business_id: businessId,
+          foursquare_listed: true,
+          foursquare_name: fsq.name,
+          foursquare_phone: fsq.phone,
+          foursquare_address: fsq.address,
+          foursquare_consistent: false // will be checked in checkPlatformConsistency below
+        }
+        await supabaseAdmin.from('nap_scans').insert(upsertData)
+        // Re-fetch to include Foursquare data
+        const { data: freshScan } = await supabaseAdmin
+          .from('nap_scans')
+          .select('*')
+          .eq('business_id', businessId)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        latestScan = freshScan as Record<string, unknown> | null
+      }
+    } catch (err) {
+      console.error('Foursquare auto-lookup failed:', err)
+    }
+  }
 
   const masterNAP: NAPData = {
     businessName: business.business_name,

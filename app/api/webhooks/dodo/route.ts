@@ -41,13 +41,31 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const businessId = payload.data?.metadata?.business_id
+    let businessId = payload.data?.metadata?.business_id
     const pricingTier = (payload.data?.metadata?.pricing_tier || 'pro') as PricingTier
     const referredByCode = payload.data?.metadata?.referred_by_code
 
+    // If no business_id in metadata (static checkout links), look up by subscription_id
+    if (!businessId && payload.data?.subscription_id) {
+      const { data: bizLookup } = await supabaseAdmin
+        .from('businesses')
+        .select('id, subscription_status')
+        .eq('dodo_subscription_id', payload.data.subscription_id)
+        .single()
+      if (bizLookup) businessId = bizLookup.id
+    }
+
     if (!businessId) {
-      console.error('Dodo webhook: no business_id in metadata')
+      console.error('Dodo webhook: no business_id found (metadata or subscription lookup)')
       return NextResponse.json({ received: true })
+    }
+
+    // Store subscription_id → business_id mapping for renewal webhooks
+    if (payload.data?.subscription_id && businessId) {
+      await supabaseAdmin
+        .from('businesses')
+        .update({ dodo_subscription_id: payload.data.subscription_id })
+        .eq('id', businessId)
     }
 
     switch (payload.type) {

@@ -139,12 +139,26 @@ export async function PATCH(req: NextRequest) {
       })
     }
 
+    // No WordPress — mark published in Geoom and return download URL + instructions
     await supabase
       .from('content_pages')
-      .update({ published: true, published_at: new Date().toISOString() })
+      .update({
+        published: true,
+        published_at: new Date().toISOString(),
+        geoom_hosted: true
+      })
       .eq('id', pageId)
 
-    return NextResponse.json({ success: true })
+    // Return the page content as a downloadable HTML so user can add to ANY site
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || ''
+    const downloadUrl = `${appUrl}/api/content/download?id=${pageId}`
+
+    return NextResponse.json({
+      success: true,
+      geoomHosted: true,
+      downloadUrl,
+      instructions: `No WordPress connected. Download this page as HTML and upload it to your website, or paste the content into any page builder (Wix, Squarespace, GoDaddy, etc.). This page is also saved in your Geoom dashboard.`
+    })
   } catch (error) {
     console.error('Content PATCH error:', error)
     return NextResponse.json({ error: 'Failed' }, { status: 500 })
