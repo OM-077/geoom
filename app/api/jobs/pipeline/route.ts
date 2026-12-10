@@ -1,3 +1,4 @@
+import { decryptSecret } from '@/lib/crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { pollServiceM8Jobs } from '@/lib/pipelines/servicem8'
@@ -23,14 +24,14 @@ export async function POST(req: NextRequest) {
     if (pipeline === 'servicem8' && business.servicem8_api_key) {
       await pollServiceM8Jobs({
         businessId,
-        apiKey: business.servicem8_api_key
+        apiKey: decryptSecret(business.servicem8_api_key)
       })
     }
 
     if (pipeline === 'workiz' && business.workiz_api_token) {
       await processWorkizJobs({
         businessId,
-        apiToken: business.workiz_api_token
+        apiToken: decryptSecret(business.workiz_api_token)
       })
     }
 

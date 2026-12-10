@@ -1,14 +1,22 @@
 import { supabaseAdmin } from './supabase'
 import { generateWithFailover, safeParseJSON } from './llm-failover'
 import { getTradeLabel } from './utils'
+import { signToken } from './crypto'
 
-// ---- Email sender (Resend or fallback log) ----
+// ---- Email sender (Resend) — CAN-SPAM compliant ----
+function esc(v: string): string {
+  return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
 async function sendReviewRequestEmail(params: {
   toEmail: string
   toName: string
   subject: string
   body: string
   businessName: string
+  businessId: string
+  businessEmail?: string
+  postalAddress: string
   reviewLink: string
 }): Promise<boolean> {
   const RESEND_KEY = process.env.RESEND_API_KEY
@@ -17,30 +25,40 @@ async function sendReviewRequestEmail(params: {
     return false
   }
 
-  const reviewLink = params.reviewLink
-  const bodyWithLink = params.body.replace('[REVIEW_LINK]', reviewLink)
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://www.geoom.site'
+  const unsubQuery = `b=${encodeURIComponent(params.businessId)}&e=${encodeURIComponent(params.toEmail.toLowerCase())}&t=${signToken(params.businessId + ':' + params.toEmail.toLowerCase())}`
+  const unsubUrl = `${appUrl}/api/unsubscribe?${unsubQuery}`
+
+  const safeName = params.businessName.replace(/[<>"\r\n]/g, '').slice(0, 60)
+  const bodyText = params.body.replace('[REVIEW_LINK]', '').trim()
 
   const html = `
     <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px">
-      <p style="font-size:16px;color:#111;line-height:1.6">${bodyWithLink.replace(/\n/g, '<br>')}</p>
-      <a href="${reviewLink}" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#f59e0b;color:#000;text-decoration:none;border-radius:8px;font-weight:700;font-size:15px">
-        Leave a Google Review ★
+      <p style="font-size:16px;color:#111;line-height:1.6">${esc(bodyText).replace(/\n/g, '<br>')}</p>
+      <a href="${esc(params.reviewLink)}" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#f59e0b;color:#000;text-decoration:none;border-radius:8px;font-weight:700;font-size:15px">
+        Share your feedback on Google
       </a>
-      <p style="margin-top:24px;font-size:12px;color:#999">Sent by ${params.businessName} via Geoom</p>
+      <p style="margin-top:28px;font-size:12px;color:#777;line-height:1.5">
+        ${esc(safeName)} &middot; ${esc(params.postalAddress)}<br>
+        You received this because you recently used our services.
+        <a href="${unsubUrl}" style="color:#777">Unsubscribe</a>
+      </p>
     </div>
   `
 
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${RESEND_KEY}`,
-      'Content-Type': 'application/json'
-    },
+    headers: { Authorization: `Bearer ${RESEND_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      from: `${params.businessName} <reviews@geoom.site>`,
+      from: `${safeName} via Geoom <reviews@geoom.site>`,
+      ...(params.businessEmail ? { reply_to: params.businessEmail } : {}),
       to: [params.toEmail],
       subject: params.subject,
-      html
+      html,
+      headers: {
+        'List-Unsubscribe': `<${unsubUrl}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
+      }
     })
   })
   if (!res.ok) {
@@ -164,6 +182,7 @@ CRITICAL RULES:
 - Do not use exclamation marks more than once
 - End SMS with [REVIEW_LINK] placeholder
 - Email: 3 sentences max, genuine not corporate
+- Ask for an HONEST review. NEVER write 'if you were happy', 'if we did a great job', or anything implying only positive reviews are wanted (Google review-gating policy)
 
 Return as JSON:
 {
@@ -173,9 +192,9 @@ Return as JSON:
 }`
 
   const fallback = {
-    sms: `Hi ${firstName}, thanks for choosing ${params.businessName} for your ${params.jobType} in ${params.jobCity}. If we did a great job, a quick Google review mentioning the service and ${params.jobCity} helps us a lot: [REVIEW_LINK]`,
+    sms: `Hi ${firstName}, thanks for choosing ${params.businessName} for your ${params.jobType} in ${params.jobCity}. We'd value your honest feedback. A quick Google review mentioning the service and ${params.jobCity} helps other homeowners: [REVIEW_LINK]`,
     emailSubject: `How did we do, ${firstName}?`,
-    emailBody: `Hi ${firstName}, thank you for trusting ${params.businessName} with your ${params.jobType} in ${params.jobCity}. If you have a moment, mentioning the service and ${params.jobCity} in a Google review helps other homeowners find us. Here is the link: [REVIEW_LINK]`
+    emailBody: `Hi ${firstName}, thank you for trusting ${params.businessName} with your ${params.jobType} in ${params.jobCity}. If you have a moment, we'd value your honest feedback on Google. Mentioning the service and ${params.jobCity} helps other homeowners. Here is the link: [REVIEW_LINK]`
   }
 
   const { content } = await generateWithFailover({
@@ -207,17 +226,46 @@ Return as JSON:
     sent: false
   })
 
-  // Auto-send email only if we have a real review link (never send a broken link)
+  // Auto-send email only when compliant: real review link, postal address,
+  // not unsubscribed, and not emailed in the last 30 days.
   if (params.customerEmail) {
     try {
+      const email = params.customerEmail.toLowerCase()
       const { data: biz } = await supabaseAdmin
         .from('businesses')
-        .select('google_review_url')
+        .select('google_review_url, email, address, city, state, zip')
         .eq('id', params.businessId)
         .single()
+
       const reviewLink = (biz?.google_review_url as string | null) || ''
+      const postalAddress = [biz?.address, biz?.city, [biz?.state, biz?.zip].filter(Boolean).join(' ')]
+        .filter(Boolean).join(', ')
+
+      const { data: suppressed } = await supabaseAdmin
+        .from('email_suppressions')
+        .select('id')
+        .eq('business_id', params.businessId)
+        .eq('email', email)
+        .maybeSingle()
+
+      const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+      const { data: recent } = await supabaseAdmin
+        .from('review_requests')
+        .select('id')
+        .eq('business_id', params.businessId)
+        .eq('customer_email', params.customerEmail)
+        .eq('sent', true)
+        .gte('sent_at', since)
+        .limit(1)
+
       if (!reviewLink) {
         console.log('Review email skipped: business has no google_review_url set')
+      } else if (!biz?.address) {
+        console.log('Review email skipped: business has no postal address (CAN-SPAM)')
+      } else if (suppressed) {
+        console.log('Review email skipped: recipient unsubscribed')
+      } else if (recent?.length) {
+        console.log('Review email skipped: already emailed within 30 days')
       } else {
         const sent = await sendReviewRequestEmail({
           toEmail: params.customerEmail,
@@ -225,6 +273,9 @@ Return as JSON:
           subject: result.emailSubject,
           body: result.emailText,
           businessName: params.businessName,
+          businessId: params.businessId,
+          businessEmail: (biz?.email as string | null) || undefined,
+          postalAddress,
           reviewLink
         })
         if (sent) {

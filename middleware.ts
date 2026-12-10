@@ -14,6 +14,7 @@ const PUBLIC_PATHS = [
   '/api/cron',          // cron jobs (auth by CRON_SECRET header)
   '/api/pipelines',     // FSM webhooks (jobber, housecall, servicem8, workiz)
   '/api/social-card',   // OG image generator (public)
+  '/api/unsubscribe',   // email unsubscribe links (recipients are not logged in; HMAC-verified)
   '/_next',
   '/favicon',
   '/robots.txt',

@@ -1,3 +1,4 @@
+import { encryptSecret, decryptSecret } from '@/lib/crypto'
 import { supabaseAdmin } from './supabase'
 import { logJourneyEvent, JOURNEY_EVENTS } from './journey-engine'
 
@@ -78,8 +79,8 @@ export async function exchangeGBPCode(
       .from('businesses')
       .update({
         gbp_connected: true,
-        gbp_access_token: tokens.access_token,
-        gbp_refresh_token: tokens.refresh_token || null,
+        gbp_access_token: encryptSecret(tokens.access_token),
+        gbp_refresh_token: encryptSecret(tokens.refresh_token || null),
         gbp_location_id: locationId,
         updated_at: new Date().toISOString()
       })
@@ -124,7 +125,7 @@ async function refreshGBPToken(
     if (!data.access_token) return null
     await supabaseAdmin
       .from('businesses')
-      .update({ gbp_access_token: data.access_token })
+      .update({ gbp_access_token: encryptSecret(data.access_token) })
       .eq('id', businessId)
     return data.access_token
   } catch {
@@ -141,14 +142,15 @@ export async function getValidGBPToken(businessId: string): Promise<string | nul
 
   if (!business?.gbp_connected || !business.gbp_access_token) return null
 
+  const accessToken = decryptSecret(business.gbp_access_token)
   const testRes = await fetch(
     'https://mybusinessaccountmanagement.googleapis.com/v1/accounts',
-    { headers: { Authorization: `Bearer ${business.gbp_access_token}` } }
+    { headers: { Authorization: `Bearer ${accessToken}` } }
   )
 
-  if (testRes.ok) return business.gbp_access_token
+  if (testRes.ok) return accessToken
   if (business.gbp_refresh_token) {
-    return await refreshGBPToken(businessId, business.gbp_refresh_token)
+    return await refreshGBPToken(businessId, decryptSecret(business.gbp_refresh_token))
   }
   return null
 }

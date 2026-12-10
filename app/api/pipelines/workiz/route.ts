@@ -1,3 +1,4 @@
+import { decryptSecret } from '@/lib/crypto'
 export const dynamic = 'force-dynamic'
 
 import { NextRequest, NextResponse } from 'next/server'
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
 
     const result = await processWorkizJobs({
       businessId: business.id,
-      apiToken: business.workiz_api_token
+      apiToken: decryptSecret(business.workiz_api_token)
     })
 
     return NextResponse.json({ success: true, ...result })

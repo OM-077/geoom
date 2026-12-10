@@ -7,6 +7,7 @@ import { getJobberOAuthUrl } from '@/lib/pipelines/jobber'
 import { generateHousecallWebhookUrl } from '@/lib/pipelines/housecall'
 import { getGBPAuthUrl } from '@/lib/gbp-oauth'
 import { verifyWordPressConnection } from '@/lib/wordpress-publisher'
+import { encryptSecret } from '@/lib/crypto'
 
 export async function GET(req: NextRequest) {
   try {
@@ -95,7 +96,7 @@ export async function POST(req: NextRequest) {
     const updates: Record<string, string | boolean> = {}
 
     if (body.integration === 'workiz' && body.apiKey) {
-      updates.workiz_api_token = body.apiKey
+      updates.workiz_api_token = encryptSecret(body.apiKey) as string
     }
 
     if (body.integration === 'review_link' && body.url) {
@@ -106,7 +107,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.integration === 'servicem8' && body.apiKey) {
-      updates.servicem8_api_key = body.apiKey
+      updates.servicem8_api_key = encryptSecret(body.apiKey) as string
     }
 
     if (body.integration === 'wordpress' && body.url) {
@@ -124,7 +125,7 @@ export async function POST(req: NextRequest) {
       }
 
       updates.wordpress_url = body.url
-      if (body.apiKey) updates.wordpress_api_key = body.apiKey
+      if (body.apiKey) updates.wordpress_api_key = encryptSecret(body.apiKey) as string
       if (body.username) updates.wordpress_username = body.username
     }
 

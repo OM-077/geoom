@@ -1,3 +1,4 @@
+import { decryptSecret } from '@/lib/crypto'
 export const dynamic = 'force-dynamic'
 
 import { NextRequest, NextResponse } from 'next/server'
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
 
     const result = await pollServiceM8Jobs({
       businessId: business.id,
-      apiKey: business.servicem8_api_key
+      apiKey: decryptSecret(business.servicem8_api_key)
     })
 
     return NextResponse.json({ success: true, ...result })

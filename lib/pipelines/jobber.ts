@@ -1,3 +1,4 @@
+import { encryptSecret, decryptSecret } from '@/lib/crypto'
 import { supabaseAdmin } from '../supabase'
 import { generateJobPage } from '../content-engine'
 import { generateReviewRequest } from '../review-engine'
@@ -38,8 +39,8 @@ export async function exchangeJobberCode(
       .from('businesses')
       .update({
         jobber_connected: true,
-        jobber_access_token: tokens.access_token,
-        jobber_refresh_token: tokens.refresh_token || null
+        jobber_access_token: encryptSecret(tokens.access_token),
+        jobber_refresh_token: encryptSecret(tokens.refresh_token || null)
       })
       .eq('id', businessId)
 

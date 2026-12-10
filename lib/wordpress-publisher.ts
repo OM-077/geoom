@@ -1,4 +1,6 @@
 import { supabaseAdmin } from './supabase'
+import { decryptSecret } from './crypto'
+import { assertPublicHttpUrl } from './url-guard'
 
 // ============================================
 // WORDPRESS AUTO-PUBLISHER
@@ -20,15 +22,30 @@ export async function publishToWordPress(params: {
   username?: string
 }): Promise<{ success: boolean; wordpressUrl?: string; wordpressPostId?: number; error?: string }> {
   try {
+    await assertPublicHttpUrl(params.wordpressUrl)
     const baseUrl = params.wordpressUrl.replace(/\/$/, '')
     const apiUrl = `${baseUrl}/wp-json/wp/v2/posts`
 
-    // Build credentials — support both formats
-    // Format 1: "username:application_password" (base64)
-    // Format 2: just the application password (we add username)
-    const credentials = params.username
-      ? Buffer.from(`${params.username}:${params.apiKey}`).toString('base64')
-      : Buffer.from(`admin:${params.apiKey}`).toString('base64')
+    // Username: use the one passed in, else the one saved on the business
+    // (callers pass only the key, so we previously fell back to "admin" and failed)
+    let username = params.username
+    if (!username) {
+      const { data: pageRow } = await supabaseAdmin
+        .from('content_pages')
+        .select('business_id')
+        .eq('id', params.contentPageId)
+        .maybeSingle()
+      if (pageRow?.business_id) {
+        const { data: biz } = await supabaseAdmin
+          .from('businesses')
+          .select('wordpress_username')
+          .eq('id', pageRow.business_id)
+          .maybeSingle()
+        username = (biz?.wordpress_username as string | null) || undefined
+      }
+    }
+    const applicationPassword = decryptSecret(params.apiKey)
+    const credentials = Buffer.from(`${username || 'admin'}:${applicationPassword}`).toString('base64')
 
     const postData = {
       title: params.title,
@@ -107,6 +124,7 @@ export async function verifyWordPressConnection(params: {
   username?: string
 }): Promise<{ connected: boolean; error?: string; siteTitle?: string }> {
   try {
+    await assertPublicHttpUrl(params.wordpressUrl)
     const baseUrl = params.wordpressUrl.replace(/\/$/, '')
     const credentials = params.username
       ? Buffer.from(`${params.username}:${params.apiKey}`).toString('base64')
