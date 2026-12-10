@@ -98,6 +98,13 @@ export async function POST(req: NextRequest) {
       updates.workiz_api_token = body.apiKey
     }
 
+    if (body.integration === 'review_link' && body.url) {
+      if (!/^https:\/\/(g\.page|search\.google\.com|www\.google\.com|maps\.app\.goo\.gl|g\.co)\//.test(body.url)) {
+        return NextResponse.json({ success: false, error: 'Paste your Google review link (starts with https://g.page/r/...)' })
+      }
+      updates.google_review_url = body.url
+    }
+
     if (body.integration === 'servicem8' && body.apiKey) {
       updates.servicem8_api_key = body.apiKey
     }

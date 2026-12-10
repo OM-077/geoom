@@ -240,10 +240,10 @@ export async function postGBPUpdate(params: {
     const accountName = accountData.accounts?.[0]?.name
     if (!accountName) return { success: false }
 
-    // Use current GBP API (v1) — v4 mybusiness.googleapis.com is deprecated
+    // localPosts is still v4 (Google updated it Apr 2026; no v1 localPosts exists)
     const locationName = business.gbp_location_id // format: accounts/xxx/locations/yyy
     const postRes = await fetch(
-      `https://mybusiness.googleapis.com/v1/${locationName}/localPosts`,
+      `https://mybusiness.googleapis.com/v4/${locationName}/localPosts`,
       {
         method: 'POST',
         headers: {

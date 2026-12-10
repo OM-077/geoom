@@ -9,15 +9,15 @@ async function sendReviewRequestEmail(params: {
   subject: string
   body: string
   businessName: string
-}): Promise<void> {
+  reviewLink: string
+}): Promise<boolean> {
   const RESEND_KEY = process.env.RESEND_API_KEY
   if (!RESEND_KEY) {
-    // No email provider — log so user knows to add RESEND_API_KEY
-    console.log(`[Review Email] Would send to ${params.toEmail}: ${params.subject}`)
-    return
+    console.log(`[Review Email] RESEND_API_KEY missing, not sent to ${params.toEmail}`)
+    return false
   }
 
-  const reviewLink = `https://search.google.com/local/writereview?placeid=PLACEHOLDER`
+  const reviewLink = params.reviewLink
   const bodyWithLink = params.body.replace('[REVIEW_LINK]', reviewLink)
 
   const html = `
@@ -30,7 +30,7 @@ async function sendReviewRequestEmail(params: {
     </div>
   `
 
-  await fetch('https://api.resend.com/emails', {
+  const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${RESEND_KEY}`,
@@ -43,6 +43,11 @@ async function sendReviewRequestEmail(params: {
       html
     })
   })
+  if (!res.ok) {
+    console.error('Resend error:', res.status, await res.text())
+    return false
+  }
+  return true
 }
 
 // ============================================
@@ -202,16 +207,35 @@ Return as JSON:
     sent: false
   })
 
-  // Auto-send email review request if customer email provided
+  // Auto-send email only if we have a real review link (never send a broken link)
   if (params.customerEmail) {
     try {
-      await sendReviewRequestEmail({
-        toEmail: params.customerEmail,
-        toName: params.customerName,
-        subject: result.emailSubject,
-        body: result.emailText,
-        businessName: params.businessName
-      })
+      const { data: biz } = await supabaseAdmin
+        .from('businesses')
+        .select('google_review_url')
+        .eq('id', params.businessId)
+        .single()
+      const reviewLink = (biz?.google_review_url as string | null) || ''
+      if (!reviewLink) {
+        console.log('Review email skipped: business has no google_review_url set')
+      } else {
+        const sent = await sendReviewRequestEmail({
+          toEmail: params.customerEmail,
+          toName: params.customerName,
+          subject: result.emailSubject,
+          body: result.emailText,
+          businessName: params.businessName,
+          reviewLink
+        })
+        if (sent) {
+          await supabaseAdmin
+            .from('review_requests')
+            .update({ sent: true, sent_at: new Date().toISOString() })
+            .eq('business_id', params.businessId)
+            .eq('customer_email', params.customerEmail)
+            .eq('sent', false)
+        }
+      }
     } catch (err) {
       console.error('Review email send failed:', err)
     }
